@@ -1,3 +1,7 @@
+## Development workflow
+
+Work on the `my-changes` branch. Keep `main` aligned with `XTLS/Xray-core:main`. The scheduled GitHub Actions workflow merges upstream updates into `my-changes`. Open pull requests targeting `my-changes` for your changes.
+
 # Project X
 
 [Project X](https://github.com/XTLS) originates from XTLS protocol, providing a set of network tools such as [Xray-core](https://github.com/XTLS/Xray-core) and [REALITY](https://github.com/XTLS/REALITY).
