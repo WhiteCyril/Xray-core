@@ -10,10 +10,9 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/app/observatory/burst"
+	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/common/errors"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/core/configpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -114,7 +113,7 @@ func (s *service) ProbeOutbound(ctx context.Context, request *ProbeOutboundReque
 	if hasTag && outbound.IsProbeTag(request.Tag) {
 		return nil, status.Errorf(codes.InvalidArgument, "tag prefix %s is reserved", outbound.ProbeTagPrefix)
 	}
-	if s.ohm == nil || s.dispatcher == nil || s.ctx == nil {
+	if s.ohm == nil || s.dispatcher == nil || s.ctx == nil || (hasOutbound && s.newOutbound == nil) {
 		return nil, status.Error(codes.FailedPrecondition, "outbound manager is not available")
 	}
 	p, err := s.probeParams(request)
@@ -196,23 +195,18 @@ func (s *service) ProbeOutbound(ctx context.Context, request *ProbeOutboundReque
 
 // addTemporary creates an outbound from config under a free reserved tag
 // and adds it to the outbound manager, the same way as AddOutbound does.
-func (s *service) addTemporary(config *core.OutboundHandlerConfig) (outbound.Handler, error) {
+func (s *service) addTemporary(config *configpb.OutboundHandlerConfig) (outbound.Handler, error) {
 	for attempt := 0; attempt < 5; attempt++ {
 		tag := outbound.ProbeTagPrefix + randomProbeSuffix()
 		if s.ohm.GetHandler(tag) != nil {
 			continue
 		}
-		cfg := proto.Clone(config).(*core.OutboundHandlerConfig)
+		cfg := proto.Clone(config).(*configpb.OutboundHandlerConfig)
 		cfg.Tag = tag
-		raw, err := core.CreateObject(s.v, cfg)
+		h, err := s.newOutbound(cfg)
 		if err != nil {
 			s.dropCounters(tag)
 			return nil, err
-		}
-		h, ok := raw.(outbound.Handler)
-		if !ok {
-			s.dropCounters(tag)
-			return nil, stderrors.New("not an outbound handler")
 		}
 		if err := s.ohm.AddHandler(s.ctx, h); err != nil {
 			// the manager keeps a handler that failed to start: take it out
@@ -254,8 +248,8 @@ func (s *service) removeTemporary(h outbound.Handler) error {
 // dropCounters unregisters the traffic counters that creating an outbound
 // registers for its tag (with outbound stats enabled in policy).
 func (s *service) dropCounters(tag string) {
-	sm, ok := s.v.GetFeature(stats.ManagerType()).(stats.Manager)
-	if !ok || sm == nil {
+	sm := s.stats
+	if sm == nil {
 		return
 	}
 	for _, dir := range []string{"uplink", "downlink"} {

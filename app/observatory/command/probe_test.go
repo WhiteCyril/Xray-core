@@ -14,71 +14,100 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xtls/xray-core/app/commander"
 	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/observatory/burst"
+	"github.com/xtls/xray-core/app/outbound"
 	"github.com/xtls/xray-core/app/policy"
 	"github.com/xtls/xray-core/app/proxyman"
-	_ "github.com/xtls/xray-core/app/proxyman/inbound"
-	_ "github.com/xtls/xray-core/app/proxyman/outbound"
+	proxymanoutbound "github.com/xtls/xray-core/app/proxyman/outbound"
 	"github.com/xtls/xray-core/app/stats"
+	"github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/common/serial"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	featurestats "github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/proxy/blackhole"
+	"github.com/xtls/xray-core/core/configpb"
+	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/proxy/freedom"
-	_ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
+	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/tcp"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
-// newProbeService starts an Xray instance with a freedom outbound "direct",
-// a blackhole outbound "block", burstObservatory without a scheduler and
-// outbound traffic stats, and returns the ObservatoryService of it.
-func newProbeService(t *testing.T, pingDestination string) (*service, *core.Instance) {
+func init() {
+	// This fixture does not import core, which normally fills this table.
+	internet.Transports = map[string]internet.Transport{
+		"tcp": {NewConfig: func() interface{} { return new(tcp.Config) }, Dial: tcp.Dial, Listen: tcp.ListenTCP},
+	}
+}
+
+// newProbeService assembles the same outbound and dispatcher components used
+// by core, without importing core (which registers this command package).
+func newProbeService(t *testing.T, pingDestination string) (*service, *stats.Instance) {
 	t.Helper()
-	v, err := core.New(&core.Config{
-		App: []*serial.TypedMessage{
-			serial.ToTypedMessage(&dispatcher.Config{}),
-			serial.ToTypedMessage(&proxyman.InboundConfig{}),
-			serial.ToTypedMessage(&proxyman.OutboundConfig{}),
-			serial.ToTypedMessage(&stats.Config{}),
-			serial.ToTypedMessage(&policy.Config{
-				System: &policy.SystemPolicy{Stats: &policy.SystemPolicy_Stats{
-					OutboundUplink: true, OutboundDownlink: true,
-				}},
-			}),
-			serial.ToTypedMessage(&burst.Config{
-				PingConfig: &burst.HealthPingConfig{
-					Destination:   pingDestination,
-					Interval:      int64(time.Hour),
-					SamplingCount: 4,
-					Timeout:       int64(2 * time.Second),
-				},
-			}),
-		},
-		Outbound: []*core.OutboundHandlerConfig{
-			{Tag: "direct", ProxySettings: serial.ToTypedMessage(&freedom.Config{})},
-			{Tag: "block", ProxySettings: serial.ToTypedMessage(&blackhole.Config{})},
-		},
+	ctx := context.Background()
+	pm, err := policy.New(ctx, &policy.Config{
+		System: &policy.SystemPolicy{Stats: &policy.SystemPolicy_Stats{
+			OutboundUplink: true, OutboundDownlink: true,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { v.Close() })
-	obj, err := core.CreateObject(v, &Config{})
+	sm, err := stats.NewManager(ctx, &stats.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := obj.(*service)
-	if s.ohm == nil || s.dispatcher == nil || s.observatory == nil {
-		t.Fatal("service features are not resolved")
+	manager, err := proxymanoutbound.New(ctx, &proxyman.OutboundConfig{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return s, v
+	t.Cleanup(func() { manager.Close(); sm.Close() })
+	d := new(dispatcher.DefaultDispatcher)
+	d.Init(manager, nil, pm, sm, nil)
+	newOutbound := func(cfg *configpb.OutboundHandlerConfig) (outbound.Handler, error) {
+		return proxymanoutbound.NewHandler(ctx, cfg, proxy.Dependencies{Policy: pm, Stats: sm, Dispatcher: d, Outbound: manager},
+			func(ctx context.Context, msg *serial.TypedMessage, deps proxy.Dependencies) (proxy.Outbound, proto.Message, error) {
+				raw, err := msg.GetInstance()
+				if err != nil {
+					return nil, nil, err
+				}
+				cfg, ok := raw.(*freedom.Config)
+				if !ok {
+					return nil, nil, fmt.Errorf("unexpected proxy config: %T", raw)
+				}
+				h, err := freedom.New(proxy.ContextWithDependencies(ctx, deps), cfg)
+				return h, cfg, err
+			})
+	}
+	block := &freedom.Config{Firewall: []*freedom.FirewallConfig{{
+		Action: freedom.RuleAction_Block, Delay: &freedom.Range{}, LogLevel: log.Severity_Unknown.Enum(),
+	}}}
+	for _, cfg := range []*configpb.OutboundHandlerConfig{
+		freedomConfig("direct"), {Tag: "block", ProxySettings: serial.ToTypedMessage(block)},
+	} {
+		h, err := newOutbound(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.AddHandler(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.Start(); err != nil {
+		t.Fatal(err)
+	}
+	obs := burst.New(ctx, &burst.Config{PingConfig: &burst.HealthPingConfig{
+		Destination: pingDestination, Interval: int64(time.Hour), SamplingCount: 4, Timeout: int64(2 * time.Second),
+	}}, manager, d)
+	obj, err := NewService(ctx, &Config{}, commander.Dependencies{
+		Observatory: obs, Outbound: manager, Dispatcher: d, Stats: sm, NewOutbound: newOutbound,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj.(*service), sm
 }
 
 func target204(t *testing.T) *httptest.Server {
@@ -102,8 +131,8 @@ func closedURL(t *testing.T) string {
 	return "http://" + addr + "/generate_204"
 }
 
-func freedomConfig(tag string) *core.OutboundHandlerConfig {
-	return &core.OutboundHandlerConfig{Tag: tag, ProxySettings: serial.ToTypedMessage(&freedom.Config{})}
+func freedomConfig(tag string) *configpb.OutboundHandlerConfig {
+	return &configpb.OutboundHandlerConfig{Tag: tag, ProxySettings: serial.ToTypedMessage(&freedom.Config{})}
 }
 
 func codeOf(err error) codes.Code {
@@ -263,8 +292,7 @@ func TestProbeUnknownTag(t *testing.T) {
 
 func TestProbeTemporaryRemovedAfterSuccessAndFailure(t *testing.T) {
 	srv := target204(t)
-	s, v := newProbeService(t, "")
-	sm := v.GetFeature(featurestats.ManagerType()).(featurestats.Manager)
+	s, sm := newProbeService(t, "")
 	for _, dest := range []string{srv.URL, closedURL(t)} {
 		resp, err := s.ProbeOutbound(context.Background(), &ProbeOutboundRequest{
 			Outbound: freedomConfig("mine"), Destination: dest, Samples: 1, TimeoutMs: 2000,
@@ -283,7 +311,7 @@ func TestProbeTemporaryRemovedAfterSuccessAndFailure(t *testing.T) {
 		}
 	}
 	// no traffic counters of temporary outbounds are left
-	sm.VisitCounters(func(name string, _ featurestats.Counter) bool {
+	sm.VisitCounters(func(name string, _ stats.Counter) bool {
 		if strings.Contains(name, outbound.ProbeTagPrefix) {
 			t.Errorf("counter left: %s", name)
 		}
@@ -292,10 +320,10 @@ func TestProbeTemporaryRemovedAfterSuccessAndFailure(t *testing.T) {
 }
 
 func TestProbeTemporaryConfigError(t *testing.T) {
-	s, v := newProbeService(t, "")
+	s, sm := newProbeService(t, "")
 	before := len(s.ohm.ListHandlers(context.Background()))
 	_, err := s.ProbeOutbound(context.Background(), &ProbeOutboundRequest{
-		Outbound: &core.OutboundHandlerConfig{
+		Outbound: &configpb.OutboundHandlerConfig{
 			Tag:           "bad",
 			ProxySettings: &serial.TypedMessage{Type: "xray.no.such.Config"},
 		},
@@ -306,8 +334,7 @@ func TestProbeTemporaryConfigError(t *testing.T) {
 	if after := len(s.ohm.ListHandlers(context.Background())); after != before {
 		t.Errorf("handlers %d -> %d", before, after)
 	}
-	sm := v.GetFeature(featurestats.ManagerType()).(featurestats.Manager)
-	sm.VisitCounters(func(name string, _ featurestats.Counter) bool {
+	sm.VisitCounters(func(name string, _ stats.Counter) bool {
 		if strings.Contains(name, outbound.ProbeTagPrefix) {
 			t.Errorf("counter left: %s", name)
 		}
@@ -329,7 +356,10 @@ func blockingTarget(t *testing.T) (srv *httptest.Server, started chan struct{}, 
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
 	return
 }
 
@@ -396,7 +426,7 @@ func TestProbeTemporaryHiddenAndObservatoryUntouched(t *testing.T) {
 	if len(probeTags(s)) != 1 {
 		t.Fatal("temporary outbound is not there during the probe")
 	}
-	hs := s.ohm.(outbound.HandlerSelector)
+	hs := s.ohm
 	for _, sel := range [][]string{{""}, {"x"}, {outbound.ProbeTagPrefix}} {
 		for _, tag := range hs.Select(sel) {
 			if outbound.IsProbeTag(tag) {

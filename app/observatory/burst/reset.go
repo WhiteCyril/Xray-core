@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/xtls/xray-core/common/errors"
-	"github.com/xtls/xray-core/features/outbound"
 )
 
 // matchTag reports whether tag equals one of tags or starts with one of prefixes.
@@ -50,8 +49,8 @@ func (h *HealthPing) ResetResults(tags, prefixes []string) []string {
 // the usual limits (startCheck per tag family). Returns the reset tags.
 func (o *Observer) Reset(tags, prefixes []string) []string {
 	var recheck []string
-	if hs, ok := o.ohm.(outbound.HandlerSelector); ok && o.config != nil && len(o.config.SubjectSelector) > 0 {
-		for _, tag := range hs.Select(o.config.SubjectSelector) {
+	if o.ohm != nil && o.config != nil && len(o.config.SubjectSelector) > 0 {
+		for _, tag := range o.ohm.Select(o.config.SubjectSelector) {
 			if matchTag(tag, tags, prefixes) {
 				recheck = append(recheck, tag)
 			}
