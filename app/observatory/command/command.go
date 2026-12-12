@@ -4,12 +4,13 @@ import (
 	"context"
 	"sync"
 
+	"github.com/xtls/xray-core/app/commander"
 	"github.com/xtls/xray-core/app/observatory"
-	"github.com/xtls/xray-core/common"
-	core "github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/features/routing"
+	"github.com/xtls/xray-core/app/outbound"
+	"github.com/xtls/xray-core/app/routing"
+	"github.com/xtls/xray-core/app/stats"
+	"github.com/xtls/xray-core/common/errors"
+	"github.com/xtls/xray-core/core/configpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,16 +18,15 @@ import (
 
 type service struct {
 	UnimplementedObservatoryServiceServer
-	v *core.Instance
-	// ctx carries the Xray instance; probes derive their contexts from it
+
 	ctx context.Context
 
-	observatory extension.Observatory
+	observatory observatory.Observatory
 	ohm         outbound.Manager
 	dispatcher  routing.Dispatcher
-
-	// probeMu allows one ProbeOutbound at a time
-	probeMu sync.Mutex
+	stats       *stats.Instance
+	newOutbound func(*configpb.OutboundHandlerConfig) (outbound.Handler, error)
+	probeMu     sync.Mutex
 }
 
 func (s *service) GetOutboundStatus(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
@@ -72,23 +72,10 @@ func (s *service) Register(server *grpc.Server) {
 	RegisterObservatoryServiceServer(server, s)
 }
 
-func init() {
-	common.Must(common.RegisterConfig((*Config)(nil), func(ctx context.Context, cfg interface{}) (interface{}, error) {
-		s := core.MustFromContext(ctx)
-		sv := &service{v: s, ctx: ctx}
-		err := s.RequireFeatures(func(Observatory extension.Observatory) {
-			sv.observatory = Observatory
-		}, false)
-		if err != nil {
-			return nil, err
-		}
-		err = s.RequireFeatures(func(om outbound.Manager, d routing.Dispatcher) {
-			sv.ohm = om
-			sv.dispatcher = d
-		}, false)
-		if err != nil {
-			return nil, err
-		}
-		return sv, nil
-	}))
+func NewService(ctx context.Context, _ *Config, deps commander.Dependencies) (commander.Service, error) {
+	observer := deps.Observatory
+	if observer == nil {
+		return nil, errors.New("observatory service requires an observatory")
+	}
+	return &service{ctx: ctx, observatory: observer, ohm: deps.Outbound, dispatcher: deps.Dispatcher, stats: deps.Stats, newOutbound: deps.NewOutbound}, nil
 }

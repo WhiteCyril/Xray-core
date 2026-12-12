@@ -8,7 +8,7 @@ package command
 
 import (
 	observatory "github.com/xtls/xray-core/app/observatory"
-	core "github.com/xtls/xray-core/core"
+	configpb "github.com/xtls/xray-core/core/configpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -240,14 +240,14 @@ func (*Config) Descriptor() ([]byte, []int) {
 }
 
 type ProbeOutboundRequest struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	Tag           string                      `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
-	Outbound      *core.OutboundHandlerConfig `protobuf:"bytes,2,opt,name=outbound,proto3" json:"outbound,omitempty"`
-	Destination   string                      `protobuf:"bytes,3,opt,name=destination,proto3" json:"destination,omitempty"`
-	Method        string                      `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
-	TimeoutMs     uint32                      `protobuf:"varint,5,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
-	Samples       uint32                      `protobuf:"varint,6,opt,name=samples,proto3" json:"samples,omitempty"`
-	IntervalMs    uint32                      `protobuf:"varint,7,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	Tag           string                          `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
+	Outbound      *configpb.OutboundHandlerConfig `protobuf:"bytes,2,opt,name=outbound,proto3" json:"outbound,omitempty"`
+	Destination   string                          `protobuf:"bytes,3,opt,name=destination,proto3" json:"destination,omitempty"`
+	Method        string                          `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
+	TimeoutMs     uint32                          `protobuf:"varint,5,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	Samples       uint32                          `protobuf:"varint,6,opt,name=samples,proto3" json:"samples,omitempty"`
+	IntervalMs    uint32                          `protobuf:"varint,7,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -289,7 +289,7 @@ func (x *ProbeOutboundRequest) GetTag() string {
 	return ""
 }
 
-func (x *ProbeOutboundRequest) GetOutbound() *core.OutboundHandlerConfig {
+func (x *ProbeOutboundRequest) GetOutbound() *configpb.OutboundHandlerConfig {
 	if x != nil {
 		return x.Outbound
 	}
@@ -479,7 +479,7 @@ var File_app_observatory_command_command_proto protoreflect.FileDescriptor
 
 const file_app_observatory_command_command_proto_rawDesc = "" +
 	"\n" +
-	"%app/observatory/command/command.proto\x12!xray.core.app.observatory.command\x1a\x1capp/observatory/config.proto\x1a\x11core/config.proto\"\x1a\n" +
+	"%app/observatory/command/command.proto\x12!xray.core.app.observatory.command\x1a\x1capp/observatory/config.proto\x1a\x1acore/configpb/config.proto\"\x1a\n" +
 	"\x18GetOutboundStatusRequest\"a\n" +
 	"\x19GetOutboundStatusResponse\x12D\n" +
 	"\x06status\x18\x01 \x01(\v2,.xray.core.app.observatory.ObservationResultR\x06status\"L\n" +
@@ -531,16 +531,16 @@ func file_app_observatory_command_command_proto_rawDescGZIP() []byte {
 
 var file_app_observatory_command_command_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_app_observatory_command_command_proto_goTypes = []any{
-	(*GetOutboundStatusRequest)(nil),      // 0: xray.core.app.observatory.command.GetOutboundStatusRequest
-	(*GetOutboundStatusResponse)(nil),     // 1: xray.core.app.observatory.command.GetOutboundStatusResponse
-	(*ResetOutboundStatusRequest)(nil),    // 2: xray.core.app.observatory.command.ResetOutboundStatusRequest
-	(*ResetOutboundStatusResponse)(nil),   // 3: xray.core.app.observatory.command.ResetOutboundStatusResponse
-	(*Config)(nil),                        // 4: xray.core.app.observatory.command.Config
-	(*ProbeOutboundRequest)(nil),          // 5: xray.core.app.observatory.command.ProbeOutboundRequest
-	(*ProbeSample)(nil),                   // 6: xray.core.app.observatory.command.ProbeSample
-	(*ProbeOutboundResponse)(nil),         // 7: xray.core.app.observatory.command.ProbeOutboundResponse
-	(*observatory.ObservationResult)(nil), // 8: xray.core.app.observatory.ObservationResult
-	(*core.OutboundHandlerConfig)(nil),    // 9: xray.core.OutboundHandlerConfig
+	(*GetOutboundStatusRequest)(nil),       // 0: xray.core.app.observatory.command.GetOutboundStatusRequest
+	(*GetOutboundStatusResponse)(nil),      // 1: xray.core.app.observatory.command.GetOutboundStatusResponse
+	(*ResetOutboundStatusRequest)(nil),     // 2: xray.core.app.observatory.command.ResetOutboundStatusRequest
+	(*ResetOutboundStatusResponse)(nil),    // 3: xray.core.app.observatory.command.ResetOutboundStatusResponse
+	(*Config)(nil),                         // 4: xray.core.app.observatory.command.Config
+	(*ProbeOutboundRequest)(nil),           // 5: xray.core.app.observatory.command.ProbeOutboundRequest
+	(*ProbeSample)(nil),                    // 6: xray.core.app.observatory.command.ProbeSample
+	(*ProbeOutboundResponse)(nil),          // 7: xray.core.app.observatory.command.ProbeOutboundResponse
+	(*observatory.ObservationResult)(nil),  // 8: xray.core.app.observatory.ObservationResult
+	(*configpb.OutboundHandlerConfig)(nil), // 9: xray.core.OutboundHandlerConfig
 }
 var file_app_observatory_command_command_proto_depIdxs = []int32{
 	8, // 0: xray.core.app.observatory.command.GetOutboundStatusResponse.status:type_name -> xray.core.app.observatory.ObservationResult

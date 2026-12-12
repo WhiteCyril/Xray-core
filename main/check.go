@@ -18,7 +18,6 @@ import (
 	"github.com/xtls/xray-core/app/observatory/burst"
 	commonlog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/infra/conf/cfgcommon/duration"
 	json_reader "github.com/xtls/xray-core/infra/conf/json"
@@ -255,7 +254,7 @@ func checkOne(files []string, tag, ip string, sets []string, count int, interval
 	}
 	defer closeWithTimeout(server, 3*time.Second)
 
-	obs, ok := server.GetFeature(extension.ObservatoryType()).(extension.BurstObservatory)
+	obs, ok := server.Observatory().(observatory.BurstObservatory)
 	if !ok {
 		return "", fmt.Errorf("burstObservatory is not running")
 	}
@@ -293,7 +292,7 @@ func checkOne(files []string, tag, ip string, sets []string, count int, interval
 }
 
 // healthOf returns the health results of tag, nil if there are none yet.
-func healthOf(obs extension.Observatory, tag string) (*observatory.HealthPingMeasurementResult, error) {
+func healthOf(obs observatory.Observatory, tag string) (*observatory.HealthPingMeasurementResult, error) {
 	msg, err := obs.GetObservation(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("failed to get observation: %w", err)
