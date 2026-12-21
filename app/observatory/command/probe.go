@@ -209,13 +209,6 @@ func (s *service) addTemporary(config *configpb.OutboundHandlerConfig) (outbound
 			return nil, err
 		}
 		if err := s.ohm.AddHandler(s.ctx, h); err != nil {
-			// the manager keeps a handler that failed to start: take it out
-			if s.ohm.GetHandler(tag) == h {
-				s.ohm.RemoveHandler(s.ctx, tag)
-				h.Close()
-				s.dropCounters(tag)
-				return nil, err
-			}
 			h.Close()
 			if strings.Contains(err.Error(), "existing tag") {
 				// another outbound took the tag meanwhile: its counters stay
@@ -233,8 +226,8 @@ func (s *service) addTemporary(config *configpb.OutboundHandlerConfig) (outbound
 // closes it.
 func (s *service) removeTemporary(h outbound.Handler) error {
 	tag := h.Tag()
-	err := s.ohm.RemoveHandler(s.ctx, tag)
-	h.Close()
+	s.ohm.RemoveHandlerIfCurrent(h)
+	err := h.Close()
 	s.dropCounters(tag)
 	if err == nil && s.ohm.GetHandler(tag) != nil {
 		err = stderrors.New("still present")

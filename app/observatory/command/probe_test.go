@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xtls/xray-core/app/commander"
 	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/observatory/burst"
@@ -26,10 +25,11 @@ import (
 	"github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core/configpb"
+	"github.com/xtls/xray-core/core/runtime"
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/proxy/freedom"
 	"github.com/xtls/xray-core/transport/internet"
-	"github.com/xtls/xray-core/transport/internet/tcp"
+	"github.com/xtls/xray-core/transport/internet/raw"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -38,7 +38,7 @@ import (
 func init() {
 	// This fixture does not import core, which normally fills this table.
 	internet.Transports = map[string]internet.Transport{
-		"tcp": {NewConfig: func() interface{} { return new(tcp.Config) }, Dial: tcp.Dial, Listen: tcp.ListenTCP},
+		"raw": {NewConfig: func() interface{} { return new(raw.Config) }, NewDialer: internet.DialerFromFunc(raw.Dial), Listen: raw.ListenTCP},
 	}
 }
 
@@ -46,7 +46,9 @@ func init() {
 // by core, without importing core (which registers this command package).
 func newProbeService(t *testing.T, pingDestination string) (*service, *stats.Instance) {
 	t.Helper()
-	ctx := context.Background()
+	instance := runtime.NewInstance(context.Background())
+	t.Cleanup(func() { _ = instance.Close() })
+	ctx := instance.Ctx
 	pm, err := policy.New(ctx, &policy.Config{
 		System: &policy.SystemPolicy{Stats: &policy.SystemPolicy_Stats{
 			OutboundUplink: true, OutboundDownlink: true,
@@ -67,8 +69,8 @@ func newProbeService(t *testing.T, pingDestination string) (*service, *stats.Ins
 	d := new(dispatcher.DefaultDispatcher)
 	d.Init(manager, nil, pm, sm, nil)
 	newOutbound := func(cfg *configpb.OutboundHandlerConfig) (outbound.Handler, error) {
-		return proxymanoutbound.NewHandler(ctx, cfg, proxy.Dependencies{Policy: pm, Stats: sm, Dispatcher: d, Outbound: manager},
-			func(ctx context.Context, msg *serial.TypedMessage, deps proxy.Dependencies) (proxy.Outbound, proto.Message, error) {
+		return proxymanoutbound.NewHandler(ctx, cfg, pm, sm,
+			func(ctx context.Context, msg *serial.TypedMessage) (proxy.Outbound, proto.Message, error) {
 				raw, err := msg.GetInstance()
 				if err != nil {
 					return nil, nil, err
@@ -77,10 +79,12 @@ func newProbeService(t *testing.T, pingDestination string) (*service, *stats.Ins
 				if !ok {
 					return nil, nil, fmt.Errorf("unexpected proxy config: %T", raw)
 				}
-				h, err := freedom.New(proxy.ContextWithDependencies(ctx, deps), cfg)
+				h, err := freedom.New(ctx, cfg)
 				return h, cfg, err
 			})
 	}
+	instance.Policy, instance.Stats, instance.Outbound, instance.Dispatcher = pm, sm, manager, d
+	instance.NewOutbound = newOutbound
 	block := &freedom.Config{Firewall: []*freedom.FirewallConfig{{
 		Action: freedom.RuleAction_Block, Delay: &freedom.Range{}, LogLevel: log.Severity_Unknown.Enum(),
 	}}}
@@ -101,9 +105,8 @@ func newProbeService(t *testing.T, pingDestination string) (*service, *stats.Ins
 	obs := burst.New(ctx, &burst.Config{PingConfig: &burst.HealthPingConfig{
 		Destination: pingDestination, Interval: int64(time.Hour), SamplingCount: 4, Timeout: int64(2 * time.Second),
 	}}, manager, d)
-	obj, err := NewService(ctx, &Config{}, commander.Dependencies{
-		Observatory: obs, Outbound: manager, Dispatcher: d, Stats: sm, NewOutbound: newOutbound,
-	})
+	instance.Observatory = obs
+	obj, err := NewService(ctx, &Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
