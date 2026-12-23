@@ -7,10 +7,12 @@ import (
 	"github.com/xtls/xray-core/app/commander"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/outbound"
+	proxymanoutbound "github.com/xtls/xray-core/app/proxyman/outbound"
 	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/core/configpb"
+	"github.com/xtls/xray-core/core/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -22,7 +24,7 @@ type service struct {
 	ctx context.Context
 
 	observatory observatory.Observatory
-	ohm         outbound.Manager
+	ohm         *proxymanoutbound.Manager
 	dispatcher  routing.Dispatcher
 	stats       *stats.Instance
 	newOutbound func(*configpb.OutboundHandlerConfig) (outbound.Handler, error)
@@ -72,10 +74,11 @@ func (s *service) Register(server *grpc.Server) {
 	RegisterObservatoryServiceServer(server, s)
 }
 
-func NewService(ctx context.Context, _ *Config, deps commander.Dependencies) (commander.Service, error) {
-	observer := deps.Observatory
+func NewService(ctx context.Context, _ *Config) (commander.Service, error) {
+	instance := runtime.MustFromContext(ctx)
+	observer := instance.Observatory
 	if observer == nil {
 		return nil, errors.New("observatory service requires an observatory")
 	}
-	return &service{ctx: ctx, observatory: observer, ohm: deps.Outbound, dispatcher: deps.Dispatcher, stats: deps.Stats, newOutbound: deps.NewOutbound}, nil
+	return &service{ctx: ctx, observatory: observer, ohm: instance.Outbound, dispatcher: instance.Dispatcher, stats: instance.Stats, newOutbound: instance.NewOutbound}, nil
 }

@@ -254,7 +254,7 @@ func checkOne(files []string, tag, ip string, sets []string, count int, interval
 	}
 	defer closeWithTimeout(server, 3*time.Second)
 
-	obs, ok := server.Observatory().(observatory.BurstObservatory)
+	obs, ok := server.Observatory.(observatory.BurstObservatory)
 	if !ok {
 		return "", fmt.Errorf("burstObservatory is not running")
 	}

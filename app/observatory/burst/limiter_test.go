@@ -49,8 +49,8 @@ func newProbe() *probe {
 	return &probe{famCur: map[string]int{}, famPeak: map[string]int{}}
 }
 
-func (p *probe) measure(hold time.Duration) func(string, *pingClient) (time.Duration, error) {
-	return func(tag string, _ *pingClient) (time.Duration, error) {
+func (p *probe) measure(hold time.Duration) func(context.Context, string, *pingClient) (time.Duration, error) {
+	return func(_ context.Context, tag string, _ *pingClient) (time.Duration, error) {
 		f := tagFamily(tag)
 		p.mu.Lock()
 		p.cur++
@@ -232,4 +232,40 @@ func TestDisableScheduler(t *testing.T) {
 		t.Error("scheduler started while disabled")
 	}
 	h.StopScheduler()
+}
+
+func TestDoCheckCancelsInFlightMeasurement(t *testing.T) {
+	h := NewHealthPing(t.Context(), nil, nil)
+	t.Cleanup(h.cancelCtx)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	observed := make(chan struct{})
+	h.measure = func(ctx context.Context, _ string, _ *pingClient) (time.Duration, error) {
+		close(started)
+		select {
+		case <-ctx.Done():
+			close(observed)
+			return 0, ctx.Err()
+		case <-time.After(2 * time.Second):
+			return 0, context.DeadlineExceeded
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		h.doCheck(ctx, []string{"test"}, 0, 1)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("measurement did not start")
+	}
+	cancel()
+	select {
+	case <-observed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-flight measurement did not observe round cancellation")
+	}
+	<-done
 }
