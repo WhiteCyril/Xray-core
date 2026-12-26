@@ -37,20 +37,21 @@ func (o *Observer) createResult() []*observatory.OutboundStatus {
 	o.hp.access.Lock()
 	defer o.hp.access.Unlock()
 	for name, value := range o.hp.Results {
+		stats := value.getStatistics()
 		status := observatory.OutboundStatus{
-			Alive:           value.getStatistics().All != value.getStatistics().Fail,
-			Delay:           value.getStatistics().Average.Milliseconds(),
+			Alive:           stats.All != stats.Fail,
+			Delay:           stats.Average.Milliseconds(),
 			LastErrorReason: "",
 			OutboundTag:     name,
-			LastSeenTime:    0,
-			LastTryTime:     0,
+			LastSeenTime:    stats.LastSeen,
+			LastTryTime:     stats.LastTry,
 			HealthPing: &observatory.HealthPingMeasurementResult{
-				All:       int64(value.getStatistics().All),
-				Fail:      int64(value.getStatistics().Fail),
-				Deviation: int64(value.getStatistics().Deviation),
-				Average:   int64(value.getStatistics().Average),
-				Max:       int64(value.getStatistics().Max),
-				Min:       int64(value.getStatistics().Min),
+				All:       int64(stats.All),
+				Fail:      int64(stats.Fail),
+				Deviation: int64(stats.Deviation),
+				Average:   int64(stats.Average),
+				Max:       int64(stats.Max),
+				Min:       int64(stats.Min),
 			},
 		}
 		result = append(result, &status)
@@ -91,4 +92,26 @@ func New(ctx context.Context, config *Config, outboundManager outbound.Manager, 
 		ohm:    outboundManager,
 		hp:     hp,
 	}
+}
+
+// ProbeHistory exposes the bounded sample ring to local metrics consumers.
+// Pairs are [Unix nanoseconds, RTT in nanoseconds], with -1 for a failure.
+func (o *Observer) ProbeHistory() map[string][][2]int64 {
+	o.hp.access.Lock()
+	defer o.hp.access.Unlock()
+	out := make(map[string][][2]int64, len(o.hp.Results))
+	now := time.Now()
+	for tag, h := range o.hp.Results {
+		for _, r := range h.rtts {
+			if r.value == rttUntested || r.time.IsZero() || now.Sub(r.time) > h.validity {
+				continue
+			}
+			v := int64(r.value)
+			if r.value == rttFailed {
+				v = -1
+			}
+			out[tag] = append(out[tag], [2]int64{r.time.UnixNano(), v})
+		}
+	}
+	return out
 }

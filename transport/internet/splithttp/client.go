@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/xtls/xray-core/common/session"
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"sync"
 	"sync/atomic"
 
@@ -52,6 +54,7 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 	// this is done when the TCP/UDP connection to the server was established,
 	// and we can unblock the Dial function and print correct net addresses in
 	// logs
+	prefix := outboundLogPrefix(ctx)
 	gotConn := done.New()
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(connInfo httptrace.GotConnInfo) {
@@ -69,7 +72,7 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 	req, err := http.NewRequestWithContext(reqCtx, method, url, body)
 	if err != nil {
 		cancelReq()
-		errors.LogInfoInner(ctx, err, "failed to create HTTP request for "+url)
+		errors.LogInfoInner(ctx, err, prefix+"failed to create HTTP request for "+url)
 		return nil, nil, nil, err
 	}
 	c.transportConfig.FillStreamRequest(req, sessionId, "")
@@ -80,15 +83,18 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 		if err != nil {
 			if !uploadOnly { // stream-down is enough
 				c.closed.Store(true)
-				errors.LogInfoInner(ctx, err, "failed to "+method+" "+url)
+				errors.LogInfoInner(ctx, err, prefix+"failed to "+method+" "+url)
 			}
 			gotConn.Close()
 			common.Close(body)
 			wrc.Close()
 			return
 		}
+		if !uploadOnly && prefix != "" {
+			errors.LogInfo(ctx, prefix+"XHTTP response ", resp.Proto, " status ", resp.StatusCode)
+		}
 		if resp.StatusCode != 200 && !uploadOnly {
-			errors.LogInfo(ctx, "unexpected status ", resp.StatusCode)
+			errors.LogInfo(ctx, prefix+"unexpected status ", resp.StatusCode)
 		}
 		if resp.StatusCode != 200 || uploadOnly { // stream-up
 			io.Copy(io.Discard, resp.Body)
@@ -246,4 +252,17 @@ func (w *WaitReadCloser) Close() error {
 		return (*p).Close()
 	}
 	return nil
+}
+
+// Snapshot the handler identity before asynchronous HTTP operations start.
+func outboundLogPrefix(ctx context.Context) string {
+	obs := session.OutboundsFromContext(ctx)
+	if len(obs) == 0 {
+		return ""
+	}
+	ob := obs[len(obs)-1]
+	if ob == nil || ob.Tag == "" {
+		return ""
+	}
+	return "[out=" + url.QueryEscape(ob.Tag) + "] "
 }

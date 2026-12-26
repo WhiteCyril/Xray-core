@@ -155,6 +155,9 @@ func (p *MetricsHandler) handleDebugVars(w http.ResponseWriter, r *http.Request)
 	})
 	vars["stats"] = marshalJSON(p.stats())
 	vars["observatory"] = marshalJSON(p.observatoryStatus())
+	if src, ok := p.observer.(interface{ ProbeHistory() map[string][][2]int64 }); ok {
+		vars["burst_probes"] = marshalJSON(src.ProbeHistory())
+	}
 
 	payload, err := json.Marshal(vars)
 	if err != nil {

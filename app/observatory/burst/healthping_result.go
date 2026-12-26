@@ -7,12 +7,13 @@ import (
 
 // HealthPingStats is the statistics of HealthPingRTTS
 type HealthPingStats struct {
-	All       int
-	Fail      int
-	Deviation time.Duration
-	Average   time.Duration
-	Max       time.Duration
-	Min       time.Duration
+	LastTry, LastSeen int64
+	All               int
+	Fail              int
+	Deviation         time.Duration
+	Average           time.Duration
+	Max               time.Duration
+	Min               time.Duration
 }
 
 // HealthPingRTTS holds ping rtts for health Checker
@@ -90,9 +91,16 @@ func (h *HealthPingRTTS) getStatistics() *HealthPingStats {
 		switch {
 		case rtt.value == rttUntested || time.Since(rtt.time) > h.validity:
 			continue
-		case rtt.value == rttFailed:
+		}
+		if stamp := rtt.time.Unix(); stamp > stats.LastTry {
+			stats.LastTry = stamp
+		}
+		if rtt.value == rttFailed {
 			stats.Fail++
 			continue
+		}
+		if stamp := rtt.time.Unix(); stamp > stats.LastSeen {
+			stats.LastSeen = stamp
 		}
 		cnt++
 		sum += rtt.value

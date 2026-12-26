@@ -476,16 +476,10 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 
 	ob.Tag = handler.Tag()
 	if accessMessage := log.AccessMessageFromContext(ctx); accessMessage != nil {
-		// Transparent proxy inbounds (dokodemo-door, tun, or SOCKS fed by
-		// tun2socks) only know the IP they intercepted, and they build the
-		// access message before sniffing runs. By this point sniffing may have
-		// resolved a domain into destination, so log that instead of the IP.
-		// Inbounds that already provided a domain are left untouched.
-		if destination.Address != nil && destination.Address.Family().IsDomain() {
-			if orig, ok := accessMessage.To.(net.Destination); !ok || orig.Address == nil || !orig.Address.Family().IsDomain() {
-				accessMessage.To = destination
-			}
-		}
+		// Access messages may be shared across packets. Only change the local copy.
+		entry := *accessMessage
+		accessMessage = &entry
+		accessMessage.To = accessDestination(entry.To, ob.OriginalTarget, destination)
 		if tag := handler.Tag(); tag != "" {
 			if inTag == "" {
 				accessMessage.Detour = tag
@@ -501,4 +495,25 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 	}
 
 	handler.Dispatch(ctx, link)
+}
+
+// Preserve the destination supplied by the router without changing routing or DNS.
+func accessDestination(to any, original, routed net.Destination) any {
+	if orig, ok := to.(net.Destination); ok && orig.Address != nil {
+		if orig.Address.Family().IsDomain() {
+			return to
+		}
+		original = orig
+	}
+	if routed.Address == nil || !routed.Address.Family().IsDomain() {
+		return to
+	}
+	host := routed.Address.Domain()
+	if host == "" || strings.ContainsAny(host, " \r\n\t[]()") {
+		return to
+	}
+	if original.Address != nil && original.Address.Family().IsIP() {
+		return routed.String() + " (" + original.Address.IP().String() + ")"
+	}
+	return routed
 }
